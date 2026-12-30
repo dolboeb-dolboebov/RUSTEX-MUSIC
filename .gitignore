@@ -1,0 +1,9 @@
+/target/
+/dist/
+
+/soundcloud/
+/*.exe
+/*.zip
+/Rustik-Shortcut.cmd
+.env
+.env.*
