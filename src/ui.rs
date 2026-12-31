@@ -397,54 +397,7 @@ impl App {
     }
 
     fn wave_view(&mut self, ui: &mut Ui) {
-        let area = ui.available_rect_before_wrap();
-        let mut hero = area;
-        if area.width() > 680. {
-            if let Load::Ready(list) = &self.liked {
-                let list = list.clone();
-                let mut rail = area;
-                rail.set_width((area.width() * 0.32).min(310.));
-                hero.min.x = rail.right() + 16.;
-                ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
-                    heading(ui, "Мне нравится", 19.);
-                    ui.add_space(12.);
-                    egui::ScrollArea::vertical()
-                        .id_salt("wave_favorites")
-                        .show_rows(ui, 66., list.len(), |ui, range| {
-                            for idx in range {
-                                let t = &list[idx];
-                                ui.horizontal(|ui| {
-                                    if self.cover_image(ui, Some(t), 56., t.available).clicked() {
-                                        self.play_from(&list, idx);
-                                    }
-                                    ui.vertical(|ui| {
-                                        ui.set_width(ui.available_width());
-                                        ui.add_space(6.);
-                                        if ui
-                                            .add_enabled(
-                                                t.available,
-                                                egui::Label::new(
-                                                    RichText::new(&t.title)
-                                                        .color(TEXT)
-                                                        .strong()
-                                                        .size(15.),
-                                                )
-                                                .truncate()
-                                                .sense(Sense::click()),
-                                            )
-                                            .clicked()
-                                        {
-                                            self.play_from(&list, idx);
-                                        }
-                                        self.artist_links(ui, t);
-                                    });
-                                });
-                                ui.add_space(10.);
-                            }
-                        });
-                });
-            }
-        }
+        let hero = ui.available_rect_before_wrap();
         let c = hero.center();
         let d = hero.width().min(hero.height() * 1.04);
         let id = egui::Id::new("wave_glow");

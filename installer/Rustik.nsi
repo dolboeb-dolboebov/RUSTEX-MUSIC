@@ -13,7 +13,7 @@ SetCompressor /SOLID lzma
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Rustik"
 !define SETTINGS_KEY "Software\Rustik"
 !ifndef APP_VERSION
-    !define APP_VERSION "0.4.1"
+    !define APP_VERSION "0.4.2"
 !endif
 !ifndef APP_BINARY
     !define APP_BINARY "..\dist\RUSTEX MUSIC.exe"
