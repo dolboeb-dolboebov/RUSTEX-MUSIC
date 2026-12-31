@@ -2,7 +2,9 @@
 
 Компактный клиент Яндекс Музыки для Windows 10 и 11 x64. В нём есть поиск треков, «Моя волна», лайки, пользовательские плейлисты и очередь. Пробел управляет воспроизведением, а Alt + ← и Alt + → переключают треки.
 
-[Скачать установщик для Windows x64](https://github.com/dolboeb-dolboebov/RUSTEX-MUSIC/releases/latest/download/RUSTEX-MUSIC-Setup-x64.exe)
+**[Скачать установщик для Windows x64](https://github.com/dolboeb-dolboebov/RUSTEX-MUSIC/releases/download/v0.2.0/RUSTEX-MUSIC-Installer.zip)** · [Open Code — исходный код](https://github.com/dolboeb-dolboebov/RUSTEX-MUSIC/releases/download/v0.2.0/RUSTEX-MUSIC-Open-Code.zip)
+
+Для установки распакуйте RUSTEX-MUSIC-Installer.zip и запустите RUSTEX-MUSIC-Setup-x64.exe. Второй архив нужен только для самостоятельной сборки.
 
 Кнопка «3 с» рядом с сердечком включает плавный набор громкости в начале и затухание в конце трека. Нажмите имя артиста, чтобы открыть его популярные треки. «Моя волна» начинает подборку с рекомендаций по лайкам и заранее загружает продолжение.
 
@@ -38,4 +40,5 @@ makensis /INPUTCHARSET UTF8 /DAPP_VERSION=0.2.0 installer\Rustik.nsi
 Эталоном для формата времени плеера послужил JavaScript из установленной Яндекс Музыки 5.130.1. [Rust Anything](https://github.com/erkamyaman/rust-anything) записал и сверил 183 примера, в том числе границы минуты и часа. Все совпали. В релизе обработка времени выполняется в Rust.
 
 Тесты с флагом `--ignored` по отдельности проверяют локальный аудиодвижок и получение кода от Яндекс OAuth. Проверка полного воспроизведения каталога требует входа в аккаунт.
+
 
