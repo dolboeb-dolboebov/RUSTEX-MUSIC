@@ -12,16 +12,16 @@ use crate::{
     time::format_time,
 };
 
-const BG: Color32 = Color32::from_rgb(20, 23, 24);
-const NAV: Color32 = Color32::from_rgb(25, 30, 30);
-const SURFACE: Color32 = Color32::from_rgb(32, 38, 38);
-const HOVER: Color32 = Color32::from_rgb(44, 53, 52);
-const LINE: Color32 = Color32::from_rgb(54, 65, 64);
-const TEXT: Color32 = Color32::from_rgb(239, 242, 233);
-const MUTED: Color32 = Color32::from_rgb(163, 178, 173);
-const ACCENT: Color32 = Color32::from_rgb(193, 239, 162);
-const DARK_TEXT: Color32 = Color32::from_rgb(31, 51, 35);
-const WARN: Color32 = Color32::from_rgb(243, 174, 143);
+const BG: Color32 = Color32::from_rgb(0, 0, 0);
+const NAV: Color32 = Color32::from_rgb(0, 0, 0);
+const SURFACE: Color32 = Color32::from_rgb(22, 22, 24);
+const HOVER: Color32 = Color32::from_rgb(41, 41, 43);
+const LINE: Color32 = Color32::from_rgb(50, 50, 53);
+const TEXT: Color32 = Color32::from_rgb(255, 255, 255);
+const MUTED: Color32 = Color32::from_rgb(157, 157, 162);
+const ACCENT: Color32 = Color32::from_rgb(255, 222, 0);
+const DARK_TEXT: Color32 = Color32::from_rgb(0, 0, 0);
+const WARN: Color32 = Color32::from_rgb(255, 143, 119);
 
 pub fn window_icon() -> egui::IconData {
     if let Ok(image) = image::load_from_memory(include_bytes!("../assets/icon.png")) {
@@ -63,7 +63,11 @@ pub fn setup(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     if let Some(root) = std::env::var_os("WINDIR") {
         let system = std::path::PathBuf::from(root).join("Fonts");
-        for (name, filename) in [("Segoe", "segoeui.ttf"), ("Segoe Semibold", "seguisb.ttf")] {
+        for (name, filename) in [
+            ("Segoe", "segoeui.ttf"),
+            ("Segoe Semibold", "seguisb.ttf"),
+            ("Wave", "seguibl.ttf"),
+        ] {
             if let Ok(bytes) = std::fs::read(system.join(filename)) {
                 fonts
                     .font_data
@@ -76,7 +80,7 @@ pub fn setup(ctx: &egui::Context) {
                         .insert(0, name.into());
                 } else {
                     fonts.families.insert(
-                        FontFamily::Name("heading".into()),
+                        FontFamily::Name(if name == "Wave" { "wave" } else { "heading" }.into()),
                         vec![name.into(), "Ubuntu-Light".into()],
                     );
                 }
@@ -92,6 +96,11 @@ pub fn setup(ctx: &egui::Context) {
             .families
             .insert(FontFamily::Name("heading".into()), fallback);
     }
+    let fallback = fonts.families[&FontFamily::Name("heading".into())].clone();
+    fonts
+        .families
+        .entry(FontFamily::Name("wave".into()))
+        .or_insert(fallback);
     ctx.set_fonts(fonts);
 
     ctx.style_mut(|style| {
@@ -109,7 +118,7 @@ pub fn setup(ctx: &egui::Context) {
         style.visuals.override_text_color = Some(TEXT);
         style.visuals.extreme_bg_color = NAV;
         style.visuals.panel_fill = BG;
-        style.visuals.selection.bg_fill = Color32::from_rgb(63, 90, 68);
+        style.visuals.selection.bg_fill = Color32::from_rgb(94, 78, 8);
         style.visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT);
         for widget in [
             &mut style.visuals.widgets.inactive,
@@ -231,7 +240,12 @@ impl App {
             ui.image((logo.id(), vec2(34., 34.)));
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
-                heading(ui, "RUSTEX MUSIC", 15.0);
+                ui.label(
+                    RichText::new("RUSTEX MUSIC")
+                        .strong()
+                        .size(16.)
+                        .color(ACCENT),
+                );
                 ui.label(quiet("Яндекс Музыка", 11.5));
             });
         });
@@ -383,37 +397,225 @@ impl App {
     }
 
     fn wave_view(&mut self, ui: &mut Ui) {
-        heading(ui, "Моя волна", 34.0);
-        ui.add_space(19.0);
-        panel(SURFACE, Margin::same(20))
-            .corner_radius(10)
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                if self.wave_busy() {
-                    loading(ui, "Подбираем треки…");
-                } else if self.wave_active {
-                    let caption = self.current().map(|track| track.title.clone());
-                    if let Some(title) = caption {
-                        heading(ui, &title, 21.0);
-                    }
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        let label = if self.playing {
-                            "Приостановить"
+        let area = ui.available_rect_before_wrap();
+        let mut hero = area;
+        if area.width() > 680. {
+            if let Load::Ready(list) = &self.liked {
+                let list = list.clone();
+                let mut rail = area;
+                rail.set_width((area.width() * 0.32).min(310.));
+                hero.min.x = rail.right() + 16.;
+                ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
+                    heading(ui, "Мне нравится", 19.);
+                    ui.add_space(12.);
+                    egui::ScrollArea::vertical()
+                        .id_salt("wave_favorites")
+                        .show_rows(ui, 66., list.len(), |ui, range| {
+                            for idx in range {
+                                let t = &list[idx];
+                                ui.horizontal(|ui| {
+                                    if self.cover_image(ui, Some(t), 56., t.available).clicked() {
+                                        self.play_from(&list, idx);
+                                    }
+                                    ui.vertical(|ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.add_space(6.);
+                                        if ui
+                                            .add_enabled(
+                                                t.available,
+                                                egui::Label::new(
+                                                    RichText::new(&t.title)
+                                                        .color(TEXT)
+                                                        .strong()
+                                                        .size(15.),
+                                                )
+                                                .truncate()
+                                                .sense(Sense::click()),
+                                            )
+                                            .clicked()
+                                        {
+                                            self.play_from(&list, idx);
+                                        }
+                                        self.artist_links(ui, t);
+                                    });
+                                });
+                                ui.add_space(10.);
+                            }
+                        });
+                });
+            }
+        }
+        let c = hero.center();
+        let d = hero.width().min(hero.height() * 1.04);
+        let id = egui::Id::new("wave_glow");
+        let glow = ui
+            .ctx()
+            .data_mut(|data| data.get_temp::<egui::TextureHandle>(id))
+            .unwrap_or_else(|| {
+                let mut img = egui::ColorImage::filled([384, 384], BG);
+                for (i, p) in img.pixels.iter_mut().enumerate() {
+                    let x = (i % 384) as f32 / 192. - 1.;
+                    let y = (i / 384) as f32 / 192. - 1.;
+                    let a = y.atan2(x);
+                    let r = x.hypot(y)
+                        * (1.
+                            + 0.065 * (5. * a).sin()
+                            + 0.042 * (9. * a).cos()
+                            + 0.05 * (17. * a).sin().powi(8));
+                    let core = 1. / (1. + (16. * (r - 0.47)).exp());
+                    let rim = (-(r - 0.54).powi(2) * 35.).exp();
+                    *p = Color32::from_rgb(
+                        (209. * core + rim * (128. + 65. * x)) as u8,
+                        (174. * core + rim * 28.) as u8,
+                        (rim * (93. - 90. * x)) as u8,
+                    );
+                }
+                let tex = ui.ctx().load_texture("wave_glow", img, Default::default());
+                ui.ctx().data_mut(|data| data.insert_temp(id, tex.clone()));
+                tex
+            });
+        let painter = ui.painter_at(hero);
+        painter.image(
+            glow.id(),
+            Rect::from_center_size(c - vec2(0., d * 0.1), vec2(d, d)),
+            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+            TEXT,
+        );
+        let title = c - vec2(0., d * 0.19);
+        let font = FontId::new((d * 0.153).min(96.), FontFamily::Name("wave".into()));
+        for dx in 0..2 {
+            painter.text(
+                title + vec2(dx as f32, 0.),
+                Align2::CENTER_CENTER,
+                "Моя волна",
+                font.clone(),
+                TEXT,
+            );
+        }
+        let active = self.wave_active;
+        if active {
+            if let Some(t) = self.current().cloned() {
+                let size = (d * 0.16).min(96.);
+                let rect = Rect::from_center_size(c + vec2(0., d * 0.07), vec2(size, size));
+                if let Some(tex) = t.cover.as_deref().and_then(|u| self.cover(u)) {
+                    painter.image(
+                        tex,
+                        rect,
+                        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                        TEXT,
+                    );
+                }
+                let pill = Rect::from_center_size(
+                    c + vec2(0., d * 0.24),
+                    vec2((hero.width() - 16.).min(380.), 38.),
+                );
+                painter.rect_filled(pill, 19., SURFACE);
+                ui.put(
+                    pill.shrink2(vec2(14., 0.)),
+                    egui::Label::new(RichText::new(t.title).strong().size(16.)).truncate(),
+                );
+            }
+        }
+        let busy = self.wave_busy() && self.current().is_none();
+        let y = (c.y + d * 0.39).min(hero.bottom() - 32.);
+        if busy {
+            painter.text(
+                pos2(c.x, y),
+                Align2::CENTER_CENTER,
+                "Подбираем треки…",
+                FontId::proportional(16.),
+                TEXT,
+            );
+        } else {
+            let current = self.current().cloned();
+            let offset = (hero.width() * 0.22).min(68.);
+            for (side, icon, label, enabled) in [
+                (-1., Icon::Previous, "Предыдущий", current.is_some()),
+                (1., Icon::Next, "Следующий", self.can_next()),
+            ] {
+                let r = Rect::from_center_size(pos2(c.x + side * offset, y), vec2(40., 40.));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
+                    if icon_button(ui, icon, label, enabled, false, 40.).clicked() {
+                        if side < 0. {
+                            self.previous()
                         } else {
-                            "Воспроизвести"
-                        };
-                        if primary(ui, label).clicked() {
-                            self.toggle_play();
+                            self.next()
                         }
-                        if ui.button("Следующий трек").clicked() {
-                            self.next();
+                    }
+                });
+            }
+            if hero.width() >= 270. {
+                let muted = self.volume == 0.;
+                let (liked, enabled) = current
+                    .as_ref()
+                    .map(|t| self.like_status(t))
+                    .unwrap_or_default();
+                for (side, icon, label, enabled, on) in [
+                    (
+                        -1.,
+                        Icon::Volume,
+                        if muted {
+                            "Включить звук"
+                        } else {
+                            "Выключить звук"
+                        },
+                        true,
+                        muted,
+                    ),
+                    (
+                        1.,
+                        Icon::Heart,
+                        if liked {
+                            "Убрать лайк"
+                        } else {
+                            "Поставить лайк"
+                        },
+                        enabled,
+                        liked,
+                    ),
+                ] {
+                    let r = Rect::from_center_size(pos2(c.x + side * 112., y), vec2(38., 38.));
+                    painter.circle_filled(r.center(), 19., SURFACE);
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
+                        if icon_button(ui, icon, label, enabled, on, 38.).clicked() {
+                            if side < 0. {
+                                self.set_volume(if muted {
+                                    self.previous_volume.max(0.01)
+                                } else {
+                                    0.
+                                });
+                            } else if let Some(t) = current.clone() {
+                                self.toggle_like(t);
+                            }
                         }
                     });
-                } else if primary(ui, "Включить Мою волну").clicked() {
-                    self.start_wave();
+                }
+            }
+            let rect = Rect::from_center_size(pos2(c.x, y), vec2(60., 60.));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                let paused = active && self.playing;
+                if icon_button(
+                    ui,
+                    if paused { Icon::Pause } else { Icon::Play },
+                    if paused {
+                        "Пауза"
+                    } else {
+                        "Включить Мою волну"
+                    },
+                    true,
+                    true,
+                    60.,
+                )
+                .clicked()
+                {
+                    if active {
+                        self.toggle_play()
+                    } else {
+                        self.start_wave()
+                    }
                 }
             });
+        }
     }
 
     fn search_view(&mut self, ui: &mut Ui) {
@@ -1228,7 +1430,7 @@ fn retry(ui: &mut Ui, error: &str) -> bool {
 
 fn nav_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, enabled: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(
-        vec2(ui.available_width(), 40.0),
+        vec2(ui.available_width(), 46.0),
         if enabled {
             Sense::click()
         } else {
@@ -1237,13 +1439,13 @@ fn nav_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, enabled: bool)
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
     let foreground = if active {
-        ACCENT
-    } else if enabled {
         TEXT
+    } else if enabled {
+        MUTED
     } else {
         MUTED
     };
-    if active || (response.hovered() && enabled) {
+    if response.hovered() && enabled {
         ui.painter()
             .rect_filled(rect, 7.0, if active { HOVER } else { SURFACE });
     }
@@ -1281,7 +1483,7 @@ fn icon_button(
         },
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
-    let main_control = size == 44.0 && enabled;
+    let main_control = size >= 44.0 && enabled;
     if main_control || ((response.hovered() || response.has_focus()) && enabled) {
         ui.painter().circle_filled(
             rect.center(),
@@ -1296,7 +1498,7 @@ fn icon_button(
     } else if enabled {
         TEXT
     } else {
-        Color32::from_rgb(101, 114, 110)
+        Color32::from_rgb(100, 100, 104)
     };
     paint_icon(ui.painter(), rect.center(), icon, color, size * 0.52);
     response.on_hover_text(label)

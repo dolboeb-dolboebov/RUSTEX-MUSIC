@@ -19,6 +19,7 @@ pub struct LoginCode {
 
 #[derive(Clone, Debug)]
 pub struct Track {
+    pub rotor: Option<(String, String, String)>,
     pub id: String,
     pub title: String,
     pub artists: String,
@@ -46,6 +47,7 @@ impl From<yamu::models::Track> for Track {
             .filter_map(|artist| artist.name)
             .collect::<Vec<_>>();
         Self {
+            rotor: None,
             id: track.id.to_string(),
             title,
             credits,
@@ -78,6 +80,7 @@ enum PlaylistAddress {
 
 #[derive(Clone)]
 pub struct Session {
+    rotor: reqwest::Client,
     client: Client,
     uid: Id,
     pub name: String,
@@ -187,7 +190,19 @@ impl Session {
         if let Some(account) = account
             && let Some(uid) = account.uid
         {
+            let mut headers = reqwest::header::HeaderMap::new();
+            let mut auth = reqwest::header::HeaderValue::from_str(&format!("OAuth {token}"))
+                .expect("validated token");
+            auth.set_sensitive(true);
+            headers.insert(reqwest::header::AUTHORIZATION, auth);
+            let rotor = reqwest::Client::builder()
+                .default_headers(headers)
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(10))
+                .build()
+                .map_err(Error::Http)?;
             return Ok(Self {
+                rotor,
                 client,
                 uid,
                 name: account
@@ -233,43 +248,6 @@ impl Session {
             .await
             .map_err(problem)?;
         Ok(to_queue(page.tracks))
-    }
-
-    pub async fn liked_start(&self, mut seeds: Vec<String>) -> Queue {
-        if seeds.is_empty()
-            && let Ok(Some(list)) = self.client.liked_tracks(self.uid.clone(), 0).await
-        {
-            seeds = list.tracks.into_iter().map(|t| t.id.to_string()).collect();
-        }
-        let mut result = Vec::new();
-        let mut ids = std::collections::HashSet::new();
-        let mut titles = std::collections::HashSet::new();
-        seeds.truncate(3);
-        ids.extend(seeds.iter().cloned());
-        for tag in seeds {
-            let station = StationId {
-                kind: "track".into(),
-                tag,
-            };
-            let Ok(page) = self.client.station_tracks(&station, None).await else {
-                continue;
-            };
-            result.extend(
-                page.sequence
-                    .into_iter()
-                    .filter_map(|row| row.track)
-                    .map(Track::from)
-                    .filter(|t| {
-                        t.available
-                            && ids.insert(t.id.clone())
-                            && titles.insert((t.artists.to_lowercase(), t.title.to_lowercase()))
-                    })
-                    .take(2),
-            );
-        }
-        #[cfg(test)]
-        println!("liked_start={}", result.len());
-        diverse(&[], &result)
     }
 
     pub async fn fresh_wave(
@@ -649,7 +627,7 @@ pub(crate) fn same_artist(a: &Track, b: &Track) -> bool {
                 .any(|(other, n)| id == other || name.to_lowercase() == n.to_lowercase())
         })
 }
-fn diverse(history: &[Track], batch: &[Track]) -> Queue {
+pub(crate) fn diverse(history: &[Track], batch: &[Track]) -> Queue {
     let mut out = Vec::new();
     for track in batch {
         if !track.available {
@@ -673,4 +651,127 @@ fn diverse(history: &[Track], batch: &[Track]) -> Queue {
         out.push(track.clone());
     }
     out.into()
+}
+
+impl Session {
+    pub fn history_key(&self) -> String {
+        format!("WaveHistory_{}", self.uid)
+    }
+    pub async fn rotor_batch(
+        &self,
+        session: Option<&str>,
+        queue: &[String],
+    ) -> Result<(String, Queue)> {
+        let (path, body) = match session {
+            None => (
+                "new".to_owned(),
+                serde_json::json!({"seeds":["user:onyourwave"],"interactive":true,"includeTracksInResponse":true,"includeWaveModel":true,"queue":queue}),
+            ),
+            Some(id) => (format!("{id}/tracks"), serde_json::json!({"queue":queue})),
+        };
+        let response = self
+            .rotor
+            .post(format!("https://api.music.yandex.net/rotor/session/{path}"))
+            .header("Content-Type", "application/json")
+            .body(body.to_string())
+            .send()
+            .await
+            .map_err(|_| "Нет соединения с Волной")?
+            .error_for_status()
+            .map_err(|e| problem(Error::Http(e)))?;
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|_| "Ошибка загрузки Волны")?;
+        let data: serde_json::Value =
+            serde_json::from_slice(&bytes).map_err(|_| "Нет ответа Волны")?;
+        let r = &data["result"];
+        if r["terminated"] == true || r["unknownSession"] == true {
+            return Err("Сессия Волны завершилась".into());
+        }
+        let sid = r["radioSessionId"]
+            .as_str()
+            .or(session)
+            .ok_or("Нет сессии Волны")?
+            .to_owned();
+        let batch = r["batchId"].as_str().unwrap_or_default();
+        let mut tracks = Vec::new();
+        for row in r["sequence"].as_array().ok_or("Нет списка Волны")? {
+            if let Ok(raw) = serde_json::from_value::<yamu::models::Track>(row["track"].clone()) {
+                let key = raw
+                    .albums
+                    .first()
+                    .and_then(|a| a.id.as_ref())
+                    .map(|album| format!("{}:{album}", raw.id))
+                    .unwrap_or_else(|| raw.id.to_string());
+                let mut track = Track::from(raw);
+                track.rotor = Some((sid.clone(), batch.into(), key));
+                tracks.push(track);
+            }
+        }
+        Ok((sid, tracks.into()))
+    }
+    pub async fn feedback(
+        &self,
+        info: (String, String, String),
+        kind: &str,
+        played: f64,
+        length: f64,
+    ) {
+        let (sid, batch, id) = info;
+        let mut event = serde_json::json!({"type":kind,"timestamp":utc_now(),"trackId":id});
+        if kind != "trackStarted" {
+            event["totalPlayedSeconds"] = played.into();
+        }
+        if kind == "trackFinished" {
+            event["trackLengthSeconds"] = length.into();
+        }
+        let body = serde_json::json!({"batchId":batch,"from":"rustex-music","event":event});
+        let _ = self
+            .rotor
+            .post(format!(
+                "https://api.music.yandex.net/rotor/session/{sid}/feedback/"
+            ))
+            .header("Content-Type", "application/json")
+            .body(body.to_string())
+            .send()
+            .await;
+    }
+}
+fn utc_now() -> String {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetSystemTime(time: *mut u16);
+    }
+    let mut t = [0u16; 8];
+    // SYSTEMTIME consists of eight WORD fields.
+    unsafe { GetSystemTime(t.as_mut_ptr()) };
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+        t[0], t[1], t[3], t[4], t[5], t[6], t[7]
+    )
+}
+#[test]
+#[ignore]
+fn probe_rotor() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let (s, _) = connect(Credential::load().unwrap().unwrap()).await.unwrap();
+            let mut ids = Vec::new();
+            let mut session = None;
+            for _ in 0..5 {
+                let (sid, batch) = s.rotor_batch(session.as_deref(), &ids).await.unwrap();
+                assert!(!batch.is_empty());
+                session = Some(sid);
+                for t in batch.iter() {
+                    if !ids.contains(&t.id) {
+                        ids.push(t.id.clone())
+                    }
+                }
+                println!("unique {}", ids.len());
+            }
+        });
 }

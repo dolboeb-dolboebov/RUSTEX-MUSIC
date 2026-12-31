@@ -2,11 +2,11 @@
 
 Компактный клиент Яндекс Музыки для Windows 10 и 11 x64. В нём есть поиск треков, «Моя волна», лайки, пользовательские плейлисты и очередь. Пробел управляет воспроизведением, а Alt + ← и Alt + → переключают треки.
 
-**[Скачать установщик для Windows x64](https://github.com/dolboeb-dolboebov/RUSTEX-MUSIC/releases/download/v0.3.0/RUSTEX-MUSIC-Installer.zip)** · [Open Code — исходный код](https://github.com/dolboeb-dolboebov/RUSTEX-MUSIC/releases/download/v0.3.0/RUSTEX-MUSIC-Open-Code.zip)
+**[Скачать установщик для Windows x64](https://github.com/dolboeb-dolboebov/RUSTEX-MUSIC/releases/download/v0.4.0/RUSTEX-MUSIC-Installer.zip)** · [Open Code — исходный код](https://github.com/dolboeb-dolboebov/RUSTEX-MUSIC/releases/download/v0.4.0/RUSTEX-MUSIC-Open-Code.zip)
 
 Для установки распакуйте RUSTEX-MUSIC-Installer.zip и запустите RUSTEX-MUSIC-Setup-x64.exe. Второй архив нужен только для самостоятельной сборки.
 
-Кнопка «3 с» рядом с сердечком включает плавный набор громкости в начале и затухание в конце трека. Нажмите имя артиста, чтобы открыть его популярные треки. «Моя волна» начинает подборку с рекомендаций по лайкам и заранее загружает продолжение.
+Кнопка «3 с» рядом с сердечком включает плавный набор громкости в начале и затухание в конце трека. Нажмите имя артиста, чтобы открыть его популярные треки. «Моя волна» создаёт сессию Яндекса, заранее загружает продолжение и учитывает последние 100 треков между запусками.
 
 [Все версии и установщики](https://github.com/dolboeb-dolboebov/RUSTEX-MUSIC/releases)
 
@@ -34,7 +34,7 @@ cargo test --locked
 Для пересборки установщика скопируйте свежий релиз в `dist/RUSTEX MUSIC.exe`. Добавьте `makensis` в PATH и выполните команду из корня проекта. [Загрузка NSIS](https://nsis.sourceforge.io/Download)
 
 ```powershell
-makensis /INPUTCHARSET UTF8 /DAPP_VERSION=0.3.0 installer\Rustik.nsi
+makensis /INPUTCHARSET UTF8 /DAPP_VERSION=0.4.0 installer\Rustik.nsi
 ```
 
 Проект рисует окно через egui и воспроизводит аудио через Windows MediaPlayer. Вход и каталог подключены через [yamu](https://github.com/okhsunrog/yamu), который использует неофициальный API Яндекс Музыки.
@@ -44,6 +44,3 @@ makensis /INPUTCHARSET UTF8 /DAPP_VERSION=0.3.0 installer\Rustik.nsi
 Эталоном для формата времени плеера послужил JavaScript из установленной Яндекс Музыки 5.130.1. [Rust Anything](https://github.com/erkamyaman/rust-anything) записал и сверил 183 примера, в том числе границы минуты и часа. Все совпали. В релизе обработка времени выполняется в Rust.
 
 Тесты с флагом `--ignored` по отдельности проверяют локальный аудиодвижок и получение кода от Яндекс OAuth. Проверка полного воспроизведения каталога требует входа в аккаунт.
-
-
-

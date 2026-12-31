@@ -51,7 +51,7 @@ enum Event {
     Like(Track, bool, Result<()>),
     Playlists(Result<Vec<Playlist>>),
     Playlist(u64, Result<Queue>),
-    Wave(u64, Result<Queue>),
+    Wave(u64, Result<(Option<String>, Queue)>),
     Stream(u64, Result<Vec<Url>>),
     Cover(String, Option<egui::ColorImage>),
     Lyrics(String, Result<String>),
@@ -77,6 +77,10 @@ pub struct App {
     playlist_epoch: u64,
     wave_epoch: u64,
     wave_cursor: Option<String>,
+    history: VecDeque<String>,
+    started: bool,
+    listened: f64,
+    last_clock: Option<Instant>,
     wave_waiting: bool,
     pub wave_active: bool,
     cover_client: reqwest::Client,
@@ -139,6 +143,10 @@ impl App {
             playlist_epoch: 0,
             wave_epoch: 0,
             wave_cursor: None,
+            history: VecDeque::new(),
+            started: false,
+            listened: 0.,
+            last_clock: None,
             wave_waiting: false,
             wave_active: false,
             cover_client,
@@ -149,7 +157,7 @@ impl App {
             session: None,
             code: None,
             notice: None,
-            view: View::Search,
+            view: View::Wave,
             search: String::new(),
             searched: String::new(),
             results: Load::Empty,
@@ -209,6 +217,17 @@ impl App {
                 self.handle(event);
             }
         }
+        if self.wave_active && self.playing && self.progress().advancing {
+            if !self.started {
+                self.started = true;
+                self.report_wave("trackStarted");
+            }
+            if let Some(last) = self.last_clock.replace(Instant::now()) {
+                self.listened += last.elapsed().as_secs_f64();
+            }
+        } else {
+            self.last_clock = None;
+        }
         let outcome = self.audio.as_ref().and_then(Audio::take_outcome);
         self.handle_outcome(outcome);
         if self.playing {
@@ -219,6 +238,8 @@ impl App {
     fn handle_outcome(&mut self, outcome: Option<Outcome>) {
         match outcome {
             Some(Outcome::Ended) => {
+                self.report_wave("trackFinished");
+                self.started = false;
                 if self.can_next() {
                     self.next();
                 } else {
@@ -243,6 +264,12 @@ impl App {
                 self.code = None;
                 match result {
                     Ok(Some((session, credential))) => {
+                        self.history = windows_registry::CURRENT_USER
+                            .open(r"Software\Rustik")
+                            .and_then(|k| k.get_string(session.history_key()))
+                            .ok()
+                            .and_then(|v| serde_json::from_str(&v).ok())
+                            .unwrap_or_default();
                         self.session = Some(session);
                         self.notice = credential.save().err();
                         self.load_liked();
@@ -295,8 +322,8 @@ impl App {
             Event::Wave(sequence, result) if sequence == self.wave_epoch => {
                 self.wave_task = None;
                 match result {
-                    Ok(tracks) => {
-                        self.wave_cursor = tracks.last().map(|track| track.id.clone());
+                    Ok((cursor, tracks)) => {
+                        self.wave_cursor = cursor;
                         self.queue.extend(tracks.iter().cloned());
                         if !self.wave_waiting {
                             return;
@@ -395,7 +422,7 @@ impl App {
         self.notice = None;
         self.search.clear();
         self.searched.clear();
-        self.view = View::Search;
+        self.view = View::Wave;
         self.results = Load::Empty;
         self.liked = Load::Empty;
         self.liked_ids.clear();
@@ -592,31 +619,67 @@ impl App {
         };
         self.wave_epoch += 1;
         let sequence = self.wave_epoch;
-        let cursor = self.wave_cursor.clone();
+        let mut cursor = self.wave_cursor.clone();
         let recent = self.queue[self.queue.len().saturating_sub(100)..].to_vec();
-        let mut seeds: Vec<_> = self.liked_ids.iter().cloned().collect();
-        if !seeds.is_empty() {
-            let start = (sequence as usize).wrapping_mul(13) % seeds.len();
-            seeds.rotate_left(start);
-        }
+        let history = self.history.clone();
+        let seeds: Vec<_> = self.liked_ids.iter().cloned().collect();
         self.wave_task = Some(self.spawn(move || async move {
-            if recent.is_empty() {
-                let initial = session.liked_start(seeds.clone()).await;
-                if !initial.is_empty() {
-                    return Event::Wave(sequence, Ok(initial));
-                }
+            let mut queue: Vec<_> = recent
+                .iter()
+                .rev()
+                .take(5)
+                .rev()
+                .map(|t| t.id.clone())
+                .collect();
+            if queue.is_empty() {
+                queue = history.iter().rev().take(10).rev().cloned().collect();
             }
-            let mut rotation = 0usize;
+            let mut rotation = 0;
             loop {
-                let result = session
-                    .fresh_wave(cursor.clone(), recent.clone(), rotation, &seeds)
-                    .await;
-                #[cfg(test)]
-                if let Err(e) = &result {
-                    println!("wave failure {e}");
+                for _ in 0..4 {
+                    match session.rotor_batch(cursor.as_deref(), &queue).await {
+                        Ok((sid, batch)) => {
+                            cursor = Some(sid);
+                            queue = batch.iter().map(|t| t.id.clone()).collect();
+                            let candidates: Vec<_> = batch
+                                .iter()
+                                .filter(|t| !history.contains(&t.id))
+                                .cloned()
+                                .collect();
+                            let fresh = service::diverse(&recent, &candidates);
+                            if !fresh.is_empty() {
+                                return Event::Wave(sequence, Ok((cursor, fresh)));
+                            }
+                        }
+                        Err(e) if e.contains("через минуту") => {
+                            tokio::time::sleep(Duration::from_secs(60)).await;
+                            continue;
+                        }
+                        Err(_) => {
+                            cursor = None;
+                            break;
+                        }
+                    }
                 }
+                let result = session
+                    .fresh_wave(
+                        recent.last().map(|t| t.id.clone()),
+                        recent.clone(),
+                        rotation,
+                        &seeds,
+                    )
+                    .await
+                    .map(|batch| {
+                        batch
+                            .iter()
+                            .filter(|t| !history.contains(&t.id))
+                            .cloned()
+                            .collect::<Queue>()
+                    });
                 match result {
-                    Ok(tracks) if !tracks.is_empty() => return Event::Wave(sequence, Ok(tracks)),
+                    Ok(tracks) if !tracks.is_empty() => {
+                        return Event::Wave(sequence, Ok((cursor, tracks)));
+                    }
                     Err(e)
                         if e.contains("401") || e.contains("Войдите") || e.contains("подписку") =>
                     {
@@ -704,6 +767,19 @@ impl App {
         self.wave_waiting = false;
         self.stop_audio();
         self.index = Some(index);
+        if self.wave_active {
+            self.history.retain(|prev| prev != &id);
+            self.history.push_back(id.clone());
+            while self.history.len() > 100 {
+                self.history.pop_front();
+            }
+            if !cfg!(test)
+                && let Ok(key) = windows_registry::CURRENT_USER.create(r"Software\Rustik")
+                && let Ok(value) = serde_json::to_string(&self.history)
+            {
+                let _ = key.set_string(session.history_key(), value);
+            }
+        }
         if self.wave_active && self.queue.len() <= index + 3 {
             self.fetch_wave();
         }
@@ -720,7 +796,27 @@ impl App {
         );
     }
 
+    fn report_wave(&self, kind: &'static str) {
+        if cfg!(test) || !self.started || !self.wave_active {
+            return;
+        }
+        let Some(track) = self.index.and_then(|i| self.queue.get(i)) else {
+            return;
+        };
+        if let (Some(info), Some(session)) = (track.rotor.clone(), self.session.clone()) {
+            let length = track.duration;
+            let elapsed = self.listened.min(length);
+            self.worker.spawn(move || async move {
+                session.feedback(info, kind, elapsed, length).await;
+            });
+        }
+    }
+
     fn stop_audio(&mut self) {
+        self.report_wave("skip");
+        self.started = false;
+        self.listened = 0.;
+        self.last_clock = None;
         if let Some(job) = self.stream_task.take() {
             job.abort();
         }
@@ -904,4 +1000,40 @@ fn wave_progresses_through_multiple_batches() {
     );
     app.stop_wave();
     app.stop_audio();
+}
+
+#[test]
+#[ignore = "Uses real recommendations, with simulated track completion and local history"]
+fn wave_restarts() {
+    let mut app = App::new(
+        egui::Context::default(),
+        Worker::new().unwrap(),
+        reqwest::Client::new(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(150);
+    let mut seen = HashSet::new();
+    let wait = |app: &mut App| {
+        while (app.session.is_none() || app.wave_busy()) && Instant::now() < deadline {
+            app.tick();
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(Instant::now() < deadline);
+    };
+    wait(&mut app);
+    app.volume = 0.;
+    for round in 1..=4 {
+        app.start_wave();
+        for index in 0..10 {
+            wait(&mut app);
+            assert_eq!(app.index, Some(index));
+            assert!(seen.insert(app.queue[index].id.clone()));
+            if index < 9 {
+                app.handle_outcome(Some(Outcome::Ended));
+            }
+        }
+        println!("restart {round} cumulative unique {}", seen.len());
+        app.stop_wave();
+        app.stop_audio();
+        app.history = serde_json::from_str(&serde_json::to_string(&app.history).unwrap()).unwrap();
+    }
 }
