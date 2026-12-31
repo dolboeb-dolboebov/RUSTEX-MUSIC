@@ -269,7 +269,7 @@ impl Session {
         }
         #[cfg(test)]
         println!("liked_start={}", result.len());
-        result.into()
+        diverse(&[], &result)
     }
 
     pub async fn fresh_wave(
@@ -277,24 +277,24 @@ impl Session {
         mut cursor: Option<String>,
         recent: Vec<Track>,
         rotation: usize,
+        seeds: &[String],
     ) -> Result<Queue> {
-        let mut ids: std::collections::HashSet<_> = recent.iter().map(|t| t.id.clone()).collect();
-        let mut titles: std::collections::HashSet<_> = recent
-            .iter()
-            .map(|t| (t.artists.to_lowercase(), t.title.to_lowercase()))
-            .collect();
         for attempt in 0..7 {
             let batch = if attempt < 3 {
                 self.wave(if attempt == 2 { None } else { cursor.take() })
                     .await?
             } else {
-                let offset = (rotation + (attempt - 3) * 3) % recent.len().max(1);
-                let Some(seed) = recent.iter().rev().nth(offset) else {
+                let offset = rotation.wrapping_mul(4) + attempt - 3;
+                let tag = if !seeds.is_empty() {
+                    seeds[offset % seeds.len()].clone()
+                } else if !recent.is_empty() {
+                    recent[offset % recent.len()].id.clone()
+                } else {
                     break;
                 };
                 let station = StationId {
                     kind: "track".into(),
-                    tag: seed.id.clone(),
+                    tag,
                 };
                 let response = self
                     .client
@@ -304,45 +304,9 @@ impl Session {
                 to_queue(response.sequence.into_iter().filter_map(|e| e.track))
             };
             cursor = batch.last().map(|t| t.id.clone());
-            let fresh: Queue = batch
-                .iter()
-                .filter(|t| {
-                    t.available
-                        && ids.insert(t.id.clone())
-                        && titles.insert((t.artists.to_lowercase(), t.title.to_lowercase()))
-                })
-                .cloned()
-                .collect();
+            let fresh = diverse(&recent, &batch);
             if !fresh.is_empty() {
                 return Ok(fresh);
-            }
-        }
-        // A station can keep returning the same small batch. Use a recent artist as a bridge.
-        let mut artists = recent
-            .iter()
-            .rev()
-            .flat_map(|t| t.credits.iter().map(|c| c.0.clone()))
-            .collect::<Vec<_>>();
-        let mut seen = std::collections::HashSet::new();
-        artists.retain(|a| seen.insert(a.clone()));
-        if !artists.is_empty() {
-            let offset = rotation % artists.len();
-            artists.rotate_left(offset);
-            for artist in artists.into_iter().take(3) {
-                let tracks = self.artist(artist).await?;
-                let fresh: Queue = tracks
-                    .iter()
-                    .filter(|t| {
-                        t.available
-                            && ids.insert(t.id.clone())
-                            && titles.insert((t.artists.to_lowercase(), t.title.to_lowercase()))
-                    })
-                    .take(2)
-                    .cloned()
-                    .collect();
-                if !fresh.is_empty() {
-                    return Ok(fresh);
-                }
             }
         }
         Ok(Arc::from([]))
@@ -675,4 +639,38 @@ fn live_wave_diagnostic() {
             );
         }
     });
+}
+
+pub(crate) fn same_artist(a: &Track, b: &Track) -> bool {
+    a.artists.to_lowercase() == b.artists.to_lowercase()
+        || a.credits.iter().any(|(id, name)| {
+            b.credits
+                .iter()
+                .any(|(other, n)| id == other || name.to_lowercase() == n.to_lowercase())
+        })
+}
+fn diverse(history: &[Track], batch: &[Track]) -> Queue {
+    let mut out = Vec::new();
+    for track in batch {
+        if !track.available {
+            continue;
+        }
+        if history.iter().chain(&out).any(|t| {
+            t.id == track.id
+                || (t.title.to_lowercase() == track.title.to_lowercase() && same_artist(t, track))
+        }) {
+            continue;
+        }
+        if history
+            .iter()
+            .chain(&out)
+            .rev()
+            .take(5)
+            .any(|t| same_artist(t, track))
+        {
+            continue;
+        }
+        out.push(track.clone());
+    }
+    out.into()
 }

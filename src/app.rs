@@ -594,24 +594,14 @@ impl App {
         let sequence = self.wave_epoch;
         let cursor = self.wave_cursor.clone();
         let recent = self.queue[self.queue.len().saturating_sub(100)..].to_vec();
-        let seeds: Vec<_> = if recent.is_empty() {
-            let mut ids = self.liked_ids.iter().cloned().collect::<Vec<_>>();
-            if !ids.is_empty() {
-                let start = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .subsec_nanos() as usize
-                    % ids.len();
-                ids.rotate_left(start);
-                ids.truncate(3);
-            }
-            ids
-        } else {
-            Vec::new()
-        };
+        let mut seeds: Vec<_> = self.liked_ids.iter().cloned().collect();
+        if !seeds.is_empty() {
+            let start = (sequence as usize).wrapping_mul(13) % seeds.len();
+            seeds.rotate_left(start);
+        }
         self.wave_task = Some(self.spawn(move || async move {
             if recent.is_empty() {
-                let initial = session.liked_start(seeds).await;
+                let initial = session.liked_start(seeds.clone()).await;
                 if !initial.is_empty() {
                     return Event::Wave(sequence, Ok(initial));
                 }
@@ -619,7 +609,7 @@ impl App {
             let mut rotation = 0usize;
             loop {
                 let result = session
-                    .fresh_wave(cursor.clone(), recent.clone(), rotation)
+                    .fresh_wave(cursor.clone(), recent.clone(), rotation, &seeds)
                     .await;
                 #[cfg(test)]
                 if let Err(e) = &result {
@@ -869,6 +859,14 @@ fn wave_progresses_through_multiple_batches() {
         assert!(app.wave_active, "Wave stopped: {:?}", app.player_notice);
         assert!(app.index.is_some(), "No track: {:?}", app.player_notice);
         let old_index = app.index.unwrap();
+        assert!(
+            !app.queue[..old_index]
+                .iter()
+                .rev()
+                .take(5)
+                .any(|other| service::same_artist(other, &app.queue[old_index])),
+            "artist repeated at {played}"
+        );
         if played % 10 == 0 {
             println!("checkpoint {played}");
         }

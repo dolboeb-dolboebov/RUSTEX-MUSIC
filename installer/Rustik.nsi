@@ -13,7 +13,7 @@ SetCompressor /SOLID lzma
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Rustik"
 !define SETTINGS_KEY "Software\Rustik"
 !ifndef APP_VERSION
-    !define APP_VERSION "0.2.0"
+    !define APP_VERSION "0.3.0"
 !endif
 !ifndef APP_BINARY
     !define APP_BINARY "..\dist\RUSTEX MUSIC.exe"
@@ -146,4 +146,5 @@ Section "Uninstall"
     Delete "$INSTDIR\RUSTEX MUSIC.ico"
     RMDir "$INSTDIR"
 SectionEnd
+
 

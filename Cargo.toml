@@ -1,6 +1,6 @@
 [package]
 name = "rustik"
-version = "0.1.1"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.97"
 description = "A minimal Windows player for Yandex Music"
@@ -29,3 +29,4 @@ yamu = { version = "0.1.2", features = ["downloads", "lyrics"] }
 [profile.release]
 strip = "symbols"
 lto = "thin"
+

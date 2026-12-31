@@ -8,6 +8,7 @@ mod service;
 mod time;
 mod timeline;
 mod ui;
+mod update;
 mod worker;
 
 use std::time::Duration;
@@ -15,6 +16,13 @@ use std::time::Duration;
 use eframe::egui;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--update-prompt")
+    {
+        update::prompt();
+        return Ok(());
+    }
     let worker = worker::Worker::new()?;
     let cover_client = reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
@@ -33,6 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         options,
         Box::new(move |creation| {
             ui::setup(&creation.egui_ctx);
+            update::check(&worker, creation.egui_ctx.clone());
             Ok(Box::new(app::App::new(
                 creation.egui_ctx.clone(),
                 worker,
